@@ -48,7 +48,7 @@ try {
   console.log('QR decoded')
   guest = await page(true)
   await guest.goto(url)
-  await button(guest, 'Choose Photos').waitFor()
+  await button(guest, 'Choose Photos & Videos').waitFor()
   console.log('Connected')
   await guest.waitForTimeout(450)
   await guest.screenshot({ path: '/tmp/phone.png' })
@@ -105,7 +105,7 @@ try {
   await guest.getByLabel('Pairing code', { exact: true }).fill(code)
   await button(guest, 'Connect').click()
   await button(host, 'Allow').click()
-  await button(guest, 'Choose Photos').waitFor()
+  await button(guest, 'Choose Photos & Videos').waitFor()
   console.log('Manual code reconnection verified')
 } catch (e) {
   for (const p of [host, guest]) if (p) console.log((await p.locator('body').innerText()).slice(0, 600))

@@ -1,3 +1,4 @@
+import { discardSource, mediaType } from './media'
 import { sha256 } from '@noble/hashes/sha256'
 import { bytesToHex, randomBytes } from '@noble/hashes/utils'
 import { Zip, ZipPassThrough } from 'fflate'
@@ -105,6 +106,7 @@ export class Pipe {
   private last = 0
   // In addition to the SCTP send buffer, bound bytes waiting on remote disk writes.
   private confirmed = 0
+  private lastCredit = 0
   private watchdog?: number
   private memory = 0
   private attempts = 0
@@ -154,7 +156,7 @@ export class Pipe {
     const item: Item = {
       id: randomId(),
       name: file.name,
-      type: file.type,
+      type: mediaType(file),
       size: file.size,
       peer: this.peer,
       direction: 'Sent',
@@ -204,6 +206,7 @@ export class Pipe {
         .finally(() => dispose(item))
       if (!sink.stream) this.memory -= item.size
     } else this.queue = this.queue.filter((f) => f !== item)
+    discardSource(item.file)
     item.file = undefined
     item.status = status
     item.reason = reason
@@ -228,13 +231,22 @@ export class Pipe {
       file = item.file!
     const active = () => this.tx === item && this.channel === c && c.readyState === 'open'
     this.confirmed = item.bytes = offset
+    let reader: ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>> | undefined
+    let reading = true
     try {
-      // Rehash the accepted prefix on reconnect, but only retransmit unconfirmed bytes.
-      for (let p = 0; p < item.size; p += 262144) {
-        const data = new Uint8Array(await file.slice(p, p + 262144).arrayBuffer())
+      // Some Android providers cannot seek. Rehash from a single sequential
+      // stream on every attempt, skipping the prefix already stored remotely.
+      reader = file.stream().getReader()
+      let position = 0
+      while (active()) {
+        reading = true
+        const { value: data, done } = await reader.read()
+        if (done) break
         if (!active()) return
+        if (position + data.byteLength > item.size) throw Error('Source changed')
+        reading = false
         hash.update(data)
-        for (let j = Math.max(offset - p, 0); j < data.length; j += 16384) {
+        for (let j = Math.max(offset - position, 0); j < data.length; j += 16384) {
           while (
             active() &&
             (c.bufferedAmount > 1024 * 1024 || item.bytes - this.confirmed >= 2 * 1024 * 1024)
@@ -246,15 +258,30 @@ export class Pipe {
           item.bytes += chunk.byteLength
           this.progress(item)
         }
-        if (p < offset) this.watch()
+        if (position < offset) this.watch()
+        position += data.byteLength
       }
       if (active()) {
+        if (position !== item.size) throw Error('Incomplete source')
+        reading = false
         this.phase = 'ack'
         this.send({ k: 'done', id: item.id, digest: bytesToHex(hash.digest()) })
         this.watch()
       }
     } catch {
-      if (active()) this.cancel(item, 'Failed', 'Could not read or send file')
+      if (active()) {
+        if (!reading && this.attempts++ < 2) c.close()
+        else
+          this.cancel(
+            item,
+            'Failed',
+            reading
+              ? 'File access lost. Save it to your device and select it with Other files.'
+              : 'Connection interrupted while sending.',
+          )
+      }
+    } finally {
+      await reader?.cancel().catch(() => {})
     }
   }
   release(item: Item) {
@@ -276,7 +303,10 @@ export class Pipe {
       sink.hash.update(new Uint8Array(data))
       item.bytes += data.byteLength
       this.progress(item)
-      if (item.bytes % 262144 === 0) this.send({ k: 'window', id: item.id, offset: item.bytes })
+      if (item.bytes - this.lastCredit >= 262144) {
+        this.lastCredit = item.bytes
+        this.send({ k: 'window', id: item.id, offset: item.bytes })
+      }
       return
     }
     if (data.length > 2048) throw Error()
@@ -298,6 +328,7 @@ export class Pipe {
       const item = this.queue.shift()!
       item.bytes = item.size
       item.status = 'Complete'
+      discardSource(item.file)
       item.file = undefined
       this.phase = 'idle'
       clearTimeout(this.watchdog)
@@ -365,6 +396,7 @@ export class Pipe {
             )
         }
       }
+      this.lastCredit = this.rx.item.bytes
       this.rx.item.status = 'Receiving'
       this.change(this.rx.item)
       this.send({ k: 'ready', id: m.id, offset: this.rx.item.bytes })

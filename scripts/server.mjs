@@ -33,6 +33,8 @@ http
       })
       const response = await worker.fetch(request, {
         DB,
+        TURN_KEY_ID: process.env.TURN_KEY_ID,
+        TURN_KEY_SECRET: process.env.TURN_KEY_SECRET,
         TURN_URLS: process.env.TURN_URLS,
         TURN_SECRET: process.env.TURN_SECRET,
         PUBLIC_ORIGIN:

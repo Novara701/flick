@@ -20,7 +20,7 @@ try {
   await guest.getByLabel('Pairing code', { exact: true }).fill(code)
   await btn(guest, 'Connect').tap()
   await btn(host, 'Allow').click()
-  await btn(guest, 'Choose Photos').waitFor()
+  await btn(guest, 'Choose Photos & Videos').waitFor()
   await guest.locator('input[accept]').setInputFiles('src/scenes.webp')
   await btn(guest, 'Send').tap()
   const download = host.waitForEvent('download')

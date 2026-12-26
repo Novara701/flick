@@ -36,7 +36,7 @@ import { Pairing, copy } from './Pairing'
 import { Session, initialTicket, mobile, device } from './session'
 import { size, MAX, archive, save, type Item } from './transfer'
 
-const isImage = (type: string) => /^image\/(jpeg|png|webp|gif|avif|heic|heif|bmp)$/i.test(type)
+import { imageType as isImage, videoType, prepare, discardSource, readBytes } from './media'
 const ext = (name: string) => name.split('.').at(-1)!.toUpperCase().slice(0, 8)
 const active = (i: Item) => ['Queued', 'Sending', 'Receiving', 'Paused'].includes(i.status)
 
@@ -45,20 +45,73 @@ function Media({
   name,
   url,
   large = false,
+  file,
 }: {
   type: string
   name: string
   url?: string
   large?: boolean
+  file?: Blob
 }) {
-  const [error, setError] = useState(false)
+  const [failed, setFailed] = useState('')
+  const [fallback, setFallback] = useState('')
+  const [decoding, setDecoding] = useState(false)
+  const error = !!url && failed === url
+  const canvas = useRef<HTMLCanvasElement>(null)
+  useEffect(() => {
+    if (!url || !file || !error || !isImage(type) || file.size > 32 * 1024 * 1024) return
+    let disposed = false
+    // Some browser / provider combinations cannot display a blob URL directly.
+    setDecoding(true)
+    void (async () => {
+      try {
+        const bitmap = await (async () => {
+          if (type === 'image/heic' || type === 'image/heif') {
+            const moduleUrl = '/heic.js'
+            const { heicTo }: typeof import('heic-to/csp') = await import(moduleUrl)
+            if (disposed) throw Error('Preview closed')
+            return heicTo({ blob: file, type: 'bitmap' })
+          }
+          const bytes = await readBytes(file)
+          return createImageBitmap(new Blob([bytes], { type }))
+        })()
+        try {
+          const target = canvas.current
+          if (disposed || !target) return
+          const factor = Math.min(1, 2048 / Math.max(bitmap.width, bitmap.height))
+          target.width = Math.max(1, Math.round(bitmap.width * factor))
+          target.height = Math.max(1, Math.round(bitmap.height * factor))
+          target.getContext('2d')!.drawImage(bitmap, 0, 0, target.width, target.height)
+          setFallback(url)
+        } finally {
+          bitmap.close()
+        }
+      } catch {
+        /* Original bytes remain available even without a decoder. */
+      } finally {
+        if (!disposed) setDecoding(false)
+      }
+    })()
+    return () => {
+      disposed = true
+    }
+  }, [error, url, file, type])
   if (url && isImage(type) && !error)
-    return <img alt={name} src={url} draggable={false} onError={() => setError(true)} />
-  if (url && large && !error) {
-    if (/^video\/(mp4|webm|quicktime)$/.test(type))
-      return <video src={url} controls playsInline onError={() => setError(true)} />
-    if (/^audio\//.test(type)) return <audio src={url} controls onError={() => setError(true)} />
-  }
+    return <img alt={name} src={url} draggable={false} onError={() => setFailed(url)} />
+  if (url && videoType(type) && !error)
+    return (
+      <video
+        aria-label={name}
+        src={url}
+        preload="metadata"
+        controls={large}
+        playsInline
+        muted={!large}
+        onError={() => setFailed(url)}
+      />
+    )
+  if (url && large && !error && /^audio\//.test(type))
+    return <audio src={url} controls onError={() => setFailed(url)} />
   const Icon = error
     ? ImageOff
     : type.startsWith('audio')
@@ -71,10 +124,19 @@ function Media({
             ? FileText
             : File
   return (
-    <span className="file-icon">
-      <Icon />
-      {error ? 'Preview unavailable' : ext(name)}
-    </span>
+    <>
+      {error && isImage(type) && <canvas ref={canvas} aria-label={name} hidden={fallback !== url} />}
+      {(!error || fallback !== url) && (
+        <span className="file-icon">
+          {decoding ? <LoaderCircle className="spin" /> : <Icon />}
+          {decoding
+            ? 'Preparing preview…'
+            : error
+              ? 'No preview for this format. The original is available.'
+              : ext(name)}
+        </span>
+      )}
+    </>
   )
 }
 
@@ -121,11 +183,13 @@ function Dialog({
 function Thumbnail({ file, index }: { file: File; index: number }) {
   const [src, setSrc] = useState('')
   useEffect(() => {
+    setSrc('')
     if (!isImage(file.type)) return
     const url = URL.createObjectURL(file)
     setSrc(url)
     return () => URL.revokeObjectURL(url)
   }, [file])
+  if (videoType(file.type)) return <Film />
   return src ? (
     <img src={src} alt="" loading="lazy" draggable={false} onError={() => setSrc('')} />
   ) : (
@@ -214,7 +278,7 @@ function Throw({
             e.currentTarget.style.transform = ''
           }}
         >
-          <Media name={file.name} type={file.type} url={url} />
+          <Media key={url} name={file.name} type={file.type} url={url} file={file} />
         </div>
         <button
           disabled={flying}
@@ -267,6 +331,9 @@ function App() {
   const [code, setCode] = useState('')
   const [joining, setJoining] = useState(!initialTicket && mobile)
   const [selection, setSelection] = useState<File[]>([])
+  const [preparing, setPreparing] = useState('')
+  const [problem, setProblem] = useState('')
+  const preparingTask = useRef<AbortController | null>(null)
   const [preview, setPreview] = useState<Item>()
   const [drag, setDrag] = useState(false)
   const [recipient, setRecipient] = useState('')
@@ -288,6 +355,9 @@ function App() {
   const inCanvas = !!selected || received.length > 0
   const close = () => setPanel('')
   const pair = (ticket?: string, manual = false) => {
+    preparingTask.current?.abort()
+    selection.forEach(discardSource)
+    setProblem('')
     s.stop()
     const next = new Session(render, notify)
     setSession(next)
@@ -313,7 +383,10 @@ function App() {
       })().catch(() => {})
   }, [])
   useEffect(() => {
-    const leave = () => s.stop()
+    const leave = () => {
+      preparingTask.current?.abort()
+      s.stop()
+    }
     window.addEventListener('pagehide', leave)
     return () => window.removeEventListener('pagehide', leave)
   }, [s])
@@ -323,15 +396,65 @@ function App() {
       {name}
     </button>
   )
-  function choose(list: FileList | null) {
+  async function choose(list: FileList | null) {
     if (!list?.length) return
     const items = Array.from(list)
     if (items.some((f) => f.size > MAX)) {
       notify('Choose files smaller than 4 GB.')
       return
     }
-    setSelection(items)
-    if (s.host) compose('Send files')
+    setProblem('')
+    if (!mobile) {
+      setSelection(items)
+      if (s.host) compose('Send files')
+      return
+    }
+    preparingTask.current?.abort()
+    const controller = new AbortController()
+    preparingTask.current = controller
+    const picked: File[] = []
+    const failed: string[] = []
+    let budget = 48 * 1024 * 1024
+    try {
+      for (const [i, item] of items.entries()) {
+        if (controller.signal.aborted || s.ended) break
+        setPreparing('Reading ' + (i + 1) + ' of ' + items.length)
+        try {
+          const result = await prepare(item, budget, controller.signal)
+          budget -= result.memory
+          picked.push(result.file)
+        } catch {
+          failed.push(item.name)
+        }
+      }
+      if (controller.signal.aborted || s.ended) {
+        picked.forEach(discardSource)
+        return
+      }
+      if (failed.length)
+        setProblem(
+          'Could not open ' +
+            failed[0] +
+            (failed.length > 1 ? ' and ' + (failed.length - 1) + ' more' : '') +
+            '. Download the original to this device, then select it using Browse files.',
+        )
+      if (picked.length) {
+        selection.forEach(discardSource)
+        setSelection(picked)
+        if (s.host) compose('Send files')
+      }
+    } finally {
+      if (preparingTask.current === controller) {
+        setPreparing('')
+        preparingTask.current = null
+      }
+    }
+  }
+  function pick(input: HTMLInputElement | null) {
+    if (!input) return
+    // Reset just before the next pick, never while reading the selected content URI.
+    input.value = ''
+    input.click()
   }
   function send(items: File[]) {
     if (!destination?.online) {
@@ -420,12 +543,19 @@ function App() {
   const devices = (
     <>
       <p>This device · {device}</p>
+      {s.key && !s.ended && (
+        <small>
+          {s.hasRelay ? 'TURN fallback configured' : 'Direct connections only · No TURN relay available'}
+        </small>
+      )}
       {[...s.links.values()].map((l) => (
         <div className="row" key={l.id}>
           {s.host ? <Smartphone /> : <Monitor />}
           <div className="row-info">
             <strong>{l.name}</strong>
-            <small>{l.online ? 'Connected' : 'Connecting…'}</small>
+            <small>
+              {l.online ? ['Connected', l.route].filter(Boolean).join(' · ') : 'Connecting…'}
+            </small>
           </div>
           {s.host && (
             <button
@@ -653,7 +783,7 @@ function App() {
             {selected && s.host && (
               <div className="toolbar">
                 {devicePicker}
-                <button className="primary" onClick={() => files.current?.click()}>
+                <button className="primary" onClick={() => pick(files.current)}>
                   <Plus />
                   Send files
                 </button>
@@ -664,12 +794,34 @@ function App() {
                 </button>
               </div>
             )}
+            {problem && (
+              <div className="read-error" role="alert">
+                <p>{problem}</p>
+                <div>
+                  <button className="link" onClick={() => pick(files.current)}>
+                    Browse files
+                  </button>
+                  <button onClick={() => setProblem('')}>Dismiss</button>
+                </div>
+              </div>
+            )}
+            {preparing && (
+              <div className="center importing" role="status">
+                <LoaderCircle className="spin" />
+                <p>{preparing}</p>
+                <button onClick={() => preparingTask.current?.abort()}>Cancel</button>
+              </div>
+            )}
             {isSender &&
+              !preparing &&
               (selection.length ? (
                 <Throw
                   files={selection}
                   send={send}
-                  remove={(i) => setSelection((items) => items.filter((_, j) => j !== i))}
+                  remove={(i) => {
+                    discardSource(selection[i])
+                    setSelection((items) => items.filter((_, j) => j !== i))
+                  }}
                 />
               ) : (
                 <div className="chooser center">
@@ -681,12 +833,12 @@ function App() {
                     Pick one or more. They go straight to {selected.name} and aren’t saved on our
                     servers.
                   </p>
-                  <button className="primary" onClick={() => photos.current?.click()}>
+                  <button className="primary" onClick={() => pick(photos.current)}>
                     <Images />
-                    Choose Photos
+                    Choose Photos &amp; Videos
                   </button>
                   <div className="inline">
-                    <button onClick={() => files.current?.click()}>
+                    <button onClick={() => pick(files.current)}>
                       <FolderOpen />
                       Other files
                     </button>
@@ -730,10 +882,9 @@ function App() {
         hidden
         type="file"
         multiple
-        accept="image/*"
+        accept="image/*,video/*"
         onChange={(e) => {
           choose(e.target.files)
-          e.target.value = ''
         }}
       />
       <input
@@ -743,7 +894,6 @@ function App() {
         multiple
         onChange={(e) => {
           choose(e.target.files)
-          e.target.value = ''
         }}
       />
       {drag && (
@@ -904,6 +1054,7 @@ function App() {
                       s.entries = []
                       s.error = 'Your session has ended.'
                       s.status = 'Disconnected'
+                      selection.forEach(discardSource)
                       setSelection([])
                       setNote('')
                       setPreview(undefined)

@@ -13,8 +13,43 @@ const sdp = (s) =>
   s.includes('m=application') &&
   !/m=(audio|video)/.test(s)
 
-async function ice(env) {
+// Keep long-lived relay credentials server-side. TURN credentials cover the
+// two-hour room plus a margin for negotiation and network handoffs.
+export async function ice(env, fetcher = fetch) {
   const servers = [{ urls: 'stun:stun.l.google.com:19302' }]
+  if (env.TURN_KEY_ID && env.TURN_KEY_SECRET) {
+    try {
+      const url =
+        'https://rtc.live.cloudflare.com/v1/turn/keys/' +
+        encodeURIComponent(env.TURN_KEY_ID) +
+        '/credentials/generate-ice-servers'
+      const res = await fetcher(url, {
+        method: 'POST',
+        redirect: 'error',
+        signal: AbortSignal.timeout(4500),
+        headers: { Authorization: 'Bearer ' + env.TURN_KEY_SECRET, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ttl: 9000 }),
+      })
+      if (!res.ok) throw Error('TURN unavailable')
+      const { iceServers } = await res.json()
+      for (const server of iceServers) {
+        if (!server.username || !server.credential) continue
+        const urls = [server.urls]
+          .flat()
+          .filter(
+            (url) =>
+              typeof url === 'string' &&
+              /^turns?:turn\.cloudflare\.com:(?:3478|5349|80|443)\?transport=(?:udp|tcp)$/.test(url),
+          )
+        if (urls.length) servers.push({ urls, username: server.username, credential: server.credential })
+      }
+      if (servers.length > 1) return servers
+      throw Error('No usable TURN endpoints')
+    } catch {
+      // A provider outage should not prevent local/direct connections.
+      console.error('TURN unavailable. Check the Cloudflare key and service status.')
+    }
+  }
   if (env.TURN_SECRET && env.TURN_URLS) {
     const username = Math.ceil(Date.now() / 1000 + 9000) + ':' + random()
     const bytes = new TextEncoder()
@@ -27,7 +62,9 @@ async function ice(env) {
     )
     const mac = await crypto.subtle.sign('HMAC', key, bytes.encode(username))
     servers.push({
-      urls: env.TURN_URLS.split(','),
+      urls: env.TURN_URLS.split(',')
+        .map((s) => s.trim())
+        .filter(Boolean),
       username,
       credential: btoa(String.fromCharCode(...new Uint8Array(mac))),
     })

@@ -1253,3 +1253,38 @@ progress {
     font-size: 0.93rem;
   }
 }
+.throwable video,
+.throwable canvas,
+.tile video,
+.tile canvas {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+.preview canvas {
+  max-width: 100%;
+  max-height: 65dvh;
+  object-fit: contain;
+}
+.importing {
+  margin: auto;
+}
+.read-error {
+  width: min(100%, 400px);
+  text-align: center;
+  background: var(--raise);
+  border: 1px solid var(--stroke);
+  border-radius: 16px;
+  padding: 14px 16px 6px;
+  overflow-wrap: anywhere;
+}
+.read-error p {
+  font-size: 0.9rem;
+  color: #eee6ff;
+}
+.file-icon {
+  max-width: 270px;
+  line-height: 1.5;
+  text-align: center;
+}

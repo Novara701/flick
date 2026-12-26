@@ -13,6 +13,18 @@ for (const [path, mime, file] of [
   ],
 ])
   assets[path] = [mime, (await readFile(file)).toString('base64')]
+// Serve the unmodified decoder separately, only on demand. Never send media
+// to a conversion service. Keep the LGPL notice next to the browser module.
+assets['/heic.js'] = [
+  'text/javascript',
+  await readFile('node_modules/heic-to/dist/csp/heic-to.js', 'utf8'),
+  'text',
+]
+assets['/heic-license.txt'] = [
+  'text/plain; charset=utf-8',
+  await readFile('node_modules/heic-to/LICENSE', 'utf8'),
+  'text',
+]
 const client = await build({
   entryPoints: ['src/App.tsx'],
   bundle: true,

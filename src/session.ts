@@ -50,6 +50,28 @@ export class Link {
   pipe: Pipe
   pc?: RTCPeerConnection
   online = false
+  route = ''
+  private async checkRoute(pc: RTCPeerConnection) {
+    try {
+      const stats = await pc.getStats()
+      let pair: RTCStats | undefined
+      stats.forEach((stat) => {
+        if (stat.type === 'transport' && stat.selectedCandidatePairId)
+          pair = stats.get(stat.selectedCandidatePairId)
+        if (!pair && stat.type === 'candidate-pair' && stat.nominated && stat.state === 'succeeded')
+          pair = stat
+      })
+      if (!pair || this.pc !== pc) return
+      const selected = pair as RTCIceCandidatePairStats
+      const local = stats.get(selected.localCandidateId)
+      const remote = stats.get(selected.remoteCandidateId)
+      if (!local || !remote) return
+      this.route = [local, remote].some((c) => c.candidateType === 'relay') ? 'TURN relay' : 'Direct'
+      this.session.render()
+    } catch {
+      /* Some browsers do not expose the selected candidate pair. */
+    }
+  }
   started = 0
   generation = 0
   constructor(
@@ -74,6 +96,7 @@ export class Link {
         this.online = true
         this.pipe.attach(channel)
         this.session.connected(this)
+        void this.checkRoute(pc)
       }
       channel.onopen = open
       if (channel.readyState === 'open') open()
@@ -91,7 +114,14 @@ export class Link {
     await pc.setLocalDescription(offer ? await pc.createAnswer() : await pc.createOffer())
     if (pc.iceGatheringState !== 'complete')
       await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, 2500)
+        // Give cellular/TLS candidates a chance to arrive before sending SDP.
+        const timer = setTimeout(resolve, this.session.hasRelay ? 5500 : 2500)
+        pc.onicecandidate = (event) => {
+          if (event.candidate?.type === 'relay' || !event.candidate) {
+            clearTimeout(timer)
+            setTimeout(resolve, 180)
+          }
+        }
         pc.onicegatheringstatechange = () => {
           if (pc.iceGatheringState === 'complete') {
             clearTimeout(timer)
@@ -103,6 +133,7 @@ export class Link {
     return pc.localDescription!.sdp
   }
   suspend() {
+    this.route = ''
     const old = this.pc
     this.pc = undefined
     old?.close()
@@ -141,6 +172,9 @@ export class Session {
     public render: () => void,
     public notify: (msg: string) => void,
   ) {}
+  get hasRelay() {
+    return this.ice.some((s) => [s.urls].flat().some((url) => /^turns?:/.test(url)))
+  }
   get online() {
     return [...this.links.values()].filter((l) => l.online)
   }
@@ -297,11 +331,15 @@ export class Session {
       return
     }
     if (Date.now() - this.since > 60000) {
-      this.fail('Could not connect. Check your network and pair again.')
+      this.fail(
+        this.hasRelay
+          ? 'No working route. Check both networks and pair again.'
+          : 'No direct connection. Try the same Wi-Fi or configure a TURN relay.',
+      )
       return
     }
     this.status = 'Connecting'
-    if (!link.pc || Date.now() - link.started > 14000) {
+    if (!link.pc || Date.now() - link.started > (this.hasRelay ? 23000 : 14000)) {
       const offer = await link.local()
       const retry = await this.call('retry', { offer })
       link.generation = retry.generation

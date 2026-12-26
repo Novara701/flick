@@ -35,7 +35,7 @@ try {
     await p.getByLabel('Pairing code', { exact: true }).fill(code)
     await btn(p, 'Connect').click()
     await btn(host, 'Allow').click()
-    await btn(p, 'Choose Photos').waitFor()
+    await btn(p, 'Choose Photos & Videos').waitFor()
     return p
   }
   const guest = await pair(),

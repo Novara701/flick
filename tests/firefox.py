@@ -28,7 +28,7 @@ try:
     driver.switch_to.window(host)
     btn('Allow').click()
     driver.switch_to.window(guest)
-    btn('Choose Photos')
+    btn('Choose Photos & Videos')
     css('input[accept]').send_keys(str(Path('src/scenes.webp').resolve()))
     btn('Send').click()
     driver.switch_to.window(host)

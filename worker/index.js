@@ -13,7 +13,7 @@ export default {
     const asset = ASSETS[path]
     if (!Array.isArray(asset)) return new Response('Not found', { status: 404 })
     return new Response(
-      Uint8Array.from(atob(asset[1]), (c) => c.charCodeAt(0)),
+      asset[2] === 'text' ? asset[1] : Uint8Array.from(atob(asset[1]), (c) => c.charCodeAt(0)),
       {
         headers: {
           'Content-Type': asset[0],
@@ -22,7 +22,7 @@ export default {
           'Referrer-Policy': 'no-referrer',
           'Permissions-Policy': 'camera=(), microphone=()',
           'Content-Security-Policy':
-            "default-src 'self'; object-src 'none'; img-src 'self' blob: data:; media-src blob:; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'self'",
+            "default-src 'self'; object-src 'none'; img-src 'self' blob: data:; media-src blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'self'",
         },
       },
     )
