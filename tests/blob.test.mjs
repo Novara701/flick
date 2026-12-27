@@ -13,7 +13,7 @@ test('overlapping function instances preserve both rooms and guests, with read-o
     async get(path, opts) {
       assert.equal(opts.useCache, false)
       assert.equal(opts.access, 'private')
-      return bytes && { stream: new Response(bytes).body, blob: { etag: String(version) } }
+      return bytes && { stream: new Response(bytes).body, blob: { etag: `"${version}"` } }
     },
     async put(path, next, opts) {
       assert.equal(opts.access, 'private')

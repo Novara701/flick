@@ -14,6 +14,9 @@ export async function withDatabase(action, store = { get, put }) {
   const SQL = await sqlite
   for (let attempt = 0; attempt < 6; attempt++) {
     const current = await store.get(path, { access: 'private', useCache: false })
+    // HTTP reads can quote the entity tag. The write API expects the bare value.
+    const version = current?.blob.etag.replace(/^"(.+)"$/, '$1')
+    if (current && !version) throw new Error('Missing snapshot version')
     const bytes = current ? new Uint8Array(await new Response(current.stream).arrayBuffer()) : undefined
     const db = new SQL.Database(bytes)
     try {
@@ -27,10 +30,17 @@ export async function withDatabase(action, store = { get, put }) {
           addRandomSuffix: false,
           contentType: 'application/octet-stream',
           ttlDays: 1,
-          ...(current ? { ifMatch: current.blob.etag } : { allowOverwrite: false }),
+          ...(current ? { ifMatch: version } : { allowOverwrite: false }),
         })
         return result
       } catch (error) {
+        if (attempt === 5)
+          console.warn(
+            'Snapshot contention',
+            error.constructor.name,
+            version?.length,
+            current?.blob.etag.length,
+          )
         // Two cold starts may both see a missing object. Creation is exclusive.
         if (
           !(error instanceof BlobPreconditionFailedError) &&
