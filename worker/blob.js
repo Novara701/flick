@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { setTimeout as wait } from 'node:timers/promises'
-import { get, put, BlobPreconditionFailedError } from '@vercel/blob'
+import { get, put, head, BlobNotFoundError, BlobPreconditionFailedError } from '@vercel/blob'
 import init from 'sql.js/dist/sql-wasm-inline.js'
 import { adapter } from './sqlite.js'
 
@@ -10,12 +10,20 @@ const path = 'signaling/v1.sqlite'
 
 // Each request gets its own snapshot. If another function commits between
 // read and write, replay the operation against the latest private version.
-export async function withDatabase(action, store = { get, put }) {
+export async function withDatabase(action, store = { get, put, head }) {
   const SQL = await sqlite
   for (let attempt = 0; attempt < 6; attempt++) {
+    // After a conflict, obtain the authoritative storage ETag before reading
+    // again. A concurrent writer after this point invalidates the next put.
+    const metadata =
+      attempt && store.head
+        ? await store.head(path).catch((error) => {
+            if (!(error instanceof BlobNotFoundError)) throw error
+          })
+        : undefined
     const current = await store.get(path, { access: 'private', useCache: false })
     // HTTP reads can quote the entity tag. The write API expects the bare value.
-    const version = current?.blob.etag.replace(/^"(.+)"$/, '$1')
+    const version = metadata?.etag || current?.blob.etag.replace(/^(?:W\/)?"(.+)"$/, '$1')
     if (current && !version) throw new Error('Missing snapshot version')
     const bytes = current ? new Uint8Array(await new Response(current.stream).arrayBuffer()) : undefined
     const db = new SQL.Database(bytes)
