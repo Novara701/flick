@@ -15,7 +15,11 @@ export default {
         TURN_SECRET: process.env.TURN_SECRET,
       })
     } catch (error) {
-      console.error('Signaling service error', error.name, error.code)
+      // Log the failure category without request bodies, tokens or pairing IDs.
+      const reason = String(error.message)
+        .replace(/https?:\/\/\S+|[\w.-]{20,}/g, '[redacted]')
+        .slice(0, 180)
+      console.error('Signaling service error', error.constructor.name, error.code, reason)
       return Response.json(
         { error: 'Pairing service unavailable' },
         { status: 503, headers: { 'Cache-Control': 'no-store' } },
