@@ -1,0 +1,9 @@
+.env*
+.vercel
+dist
+.git
+.github
+tests
+docs
+node_modules
+*.tar.gz

@@ -1,5 +1,5 @@
 import { build } from 'esbuild'
-import { readFile, cp, mkdir } from 'node:fs/promises'
+import { readFile, cp, mkdir, writeFile } from 'node:fs/promises'
 const assets = {}
 for (const [path, mime, file] of [
   ['/', 'text/html; charset=utf-8', 'src/index.html'],
@@ -35,13 +35,22 @@ const client = await build({
   format: 'esm',
 })
 assets['/app.js'] = ['text/javascript', Buffer.from(client.outputFiles[0].contents).toString('base64')]
-await mkdir('dist/.openai', { recursive: true })
-await cp('.openai/hosting.json', 'dist/.openai/hosting.json')
-await cp('drizzle', 'dist/drizzle', { recursive: true })
-await build({
-  entryPoints: ['worker/index.js'],
-  bundle: true,
-  format: 'esm',
-  outfile: 'dist/server/index.js',
-  define: { ASSETS: JSON.stringify(assets) },
-})
+if (process.argv.includes('--static')) {
+  // Only browser assets are public. Never serve the Worker or its migrations.
+  await mkdir('dist/static', { recursive: true })
+  for (const [path, [, data, format]] of Object.entries(assets)) {
+    const name = path === '/' ? '/index.html' : path
+    await writeFile('dist/static' + name, data, format === 'text' ? 'utf8' : 'base64')
+  }
+} else {
+  await mkdir('dist/.openai', { recursive: true })
+  await cp('.openai/hosting.json', 'dist/.openai/hosting.json')
+  await cp('drizzle', 'dist/drizzle', { recursive: true })
+  await build({
+    entryPoints: ['worker/index.js'],
+    bundle: true,
+    format: 'esm',
+    outfile: 'dist/server/index.js',
+    define: { ASSETS: JSON.stringify(assets) },
+  })
+}

@@ -88,6 +88,11 @@ export async function signal(req, env) {
   } catch {
     return fail('Invalid request')
   }
+  if (env.withDatabase) return env.withDatabase((DB) => execute(req, { ...env, DB }, b))
+  return execute(req, env, b)
+}
+
+async function execute(req, env, b) {
   const now = Date.now(),
     action = b?.action
   const query = (sql, ...values) => env.DB.prepare(sql).bind(...values)
@@ -101,7 +106,7 @@ export async function signal(req, env) {
           .slice(0, 32)
       : ''
   if (action === 'create' || action === 'join' || action === 'config') {
-    const ip = req.headers.get('CF-Connecting-IP') || 'local'
+    const ip = env.clientIP || req.headers.get('CF-Connecting-IP') || 'local'
     const bucket = ip + ':' + action + ':' + Math.floor(now / MIN)
     const limit = await query(
       'INSERT INTO attempts VALUES (?,1,?) ON CONFLICT(bucket) DO UPDATE SET amount=amount+1 RETURNING amount',
@@ -177,7 +182,8 @@ export async function signal(req, env) {
       now - MIN,
     ).first()
     if (!guest) return expired()
-    if (now - guest.seen > 8000) await query('UPDATE peers SET seen=? WHERE secret=?', now, b.key).run()
+    if (now - guest.seen > (env.heartbeat || 8000))
+      await query('UPDATE peers SET seen=? WHERE secret=?', now, b.key).run()
     if (b.connected) delete guest.answer
     return reply(guest)
   }
@@ -193,7 +199,8 @@ export async function signal(req, env) {
     return reply({})
   }
   if (action === 'host') {
-    if (now - room.seen > 8000) await query('UPDATE rooms SET seen=? WHERE host=?', now, b.key).run()
+    if (now - room.seen > (env.heartbeat || 8000))
+      await query('UPDATE rooms SET seen=? WHERE host=?', now, b.key).run()
     const peers = await query(
       'SELECT id,name,approved,offer,generation FROM peers WHERE host=? AND seen>? ORDER BY rowid',
       b.key,
