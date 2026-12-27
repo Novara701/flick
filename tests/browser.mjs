@@ -52,7 +52,7 @@ try {
   console.log('Connected')
   await guest.waitForTimeout(450)
   await guest.screenshot({ path: '/tmp/phone.png' })
-  const orig = await readFile('src/scenes.webp')
+  const orig = await readFile('tests/fixtures/scenes.webp')
   await guest
     .locator('input[accept]')
     .setInputFiles(

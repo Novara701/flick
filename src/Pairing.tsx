@@ -107,8 +107,8 @@ export function Orbit() {
           ))}
         </g>
       </svg>
-      <div className="photo mountains" />
-      <div className="photo beach" />
+      <div className="photo portrait" />
+      <div className="photo moonwalk" />
     </div>
   )
 }
@@ -119,12 +119,14 @@ export function Pairing({
   join,
   notify,
   compact = false,
+  phone = false,
 }: {
   invite?: Invite
   refresh: () => void
   join?: () => void
   notify: (msg: string) => void
   compact?: boolean
+  phone?: boolean
 }) {
   const [copied, setCopied] = useState(false)
   const code = invite?.code
@@ -132,8 +134,12 @@ export function Pairing({
     <section className={'pairing' + (compact ? ' compact' : '')}>
       {!compact && (
         <>
-          <h1>Connect your phone</h1>
-          <p>Scan the QR code with your phone’s camera to pair.</p>
+          <h1>{phone ? 'Pair another device' : 'Connect your phone'}</h1>
+          <p>
+            {phone
+              ? 'Open Flick on the other phone and tap Scan QR code.'
+              : 'Scan the QR code with your phone’s camera to pair.'}
+          </p>
         </>
       )}
       <div className="stage">
@@ -193,7 +199,7 @@ export function Pairing({
       {join && (
         <button className="link join" onClick={join}>
           <Smartphone />
-          Enter a code instead
+          {phone ? 'Back to pairing' : 'Enter a code instead'}
         </button>
       )}
     </section>

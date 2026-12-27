@@ -26,6 +26,7 @@ import {
   Unplug,
   LockKeyhole,
   ScanLine,
+  QrCode,
   RefreshCw,
   ChevronDown,
   ImageOff,
@@ -33,6 +34,8 @@ import {
   Film,
 } from 'lucide-react'
 import { Pairing, copy } from './Pairing'
+import { Scanner } from './Scanner'
+import { PhoneMotion } from './PhoneMotion'
 import { Session, initialTicket, mobile, device } from './session'
 import { size, MAX, archive, save, type Item } from './transfer'
 
@@ -201,7 +204,13 @@ function Throw({
   files,
   send,
   remove,
+  motion,
+  setMotion,
+  blocked,
 }: {
+  motion: boolean
+  setMotion: (on: boolean) => void
+  blocked: boolean
   files: File[]
   send: (files: File[]) => void
   remove: (i: number) => void
@@ -211,28 +220,45 @@ function Throw({
   const file = files[i]
   const [url, setUrl] = useState('')
   const [flying, setFlying] = useState(false)
+  const [batch, setBatch] = useState(false)
+  const card = useRef<HTMLDivElement>(null)
+  const locked = useRef(false)
+  const cooldown = useRef(0)
+  const animation = useRef<Animation | null>(null)
+  useEffect(() => () => animation.current?.cancel(), [])
   const gesture = useRef({ x: 0, y: 0, t: 0, down: false })
   useEffect(() => {
     const src = URL.createObjectURL(file)
     setUrl(src)
     return () => URL.revokeObjectURL(src)
   }, [file])
-  function launch(el: HTMLElement) {
-    if (flying) return
+  function launch(el: HTMLElement, direction = 0) {
+    if (blocked || locked.current || gesture.current.down || document.hidden) return
+    if (direction && performance.now() < cooldown.current) return
+    cooldown.current = performance.now() + 1150
+    locked.current = true
     setFlying(true)
     navigator.vibrate?.(18)
     const anim = el.animate(
       [
         { transform: getComputedStyle(el).transform, opacity: 1 },
-        { transform: 'translateY(-95vh) rotate(7deg) scale(.66)', opacity: 0 },
+        {
+          transform: direction
+            ? `translate(${direction * 110}vw, -12vh) rotate(${direction * 18}deg) scale(.71)`
+            : 'translateY(-95vh) rotate(7deg) scale(.66)',
+          opacity: 0,
+        },
       ],
       {
         duration: matchMedia('(prefers-reduced-motion:reduce)').matches ? 1 : 350,
         easing: 'cubic-bezier(.32,.02,.67,.5)',
       },
     )
+    animation.current = anim
     anim.onfinish = () => {
-      send([file])
+      locked.current = false
+      if (card.current === el && !document.hidden && !document.querySelector('dialog[open]'))
+        send(direction && batch ? files : [file])
       setFlying(false)
       el.style.transform = ''
     }
@@ -245,10 +271,11 @@ function Throw({
       </div>
       <div className="stack">
         <div
+          ref={card}
           key={i + file.name}
           className="throwable"
           onPointerDown={(e) => {
-            if (flying || !e.isPrimary) return
+            if (blocked || flying || !e.isPrimary) return
             e.currentTarget.setPointerCapture(e.pointerId)
             gesture.current = { x: e.clientX, y: e.clientY, t: performance.now(), down: true }
             e.currentTarget.style.transition = 'none'
@@ -309,7 +336,29 @@ function Throw({
           ))}
         </div>
       )}
-      <button disabled={flying} className="primary" onClick={() => send(files)}>
+      {mobile && (
+        <PhoneMotion
+          enabled={motion}
+          enable={(on) => {
+            setBatch(false)
+            setMotion(on)
+          }}
+          count={files.length}
+          batch={batch}
+          setBatch={setBatch}
+          paused={blocked || flying}
+          onFlick={(dir) => {
+            if (card.current) launch(card.current, dir)
+          }}
+        />
+      )}
+      <button
+        disabled={flying || blocked}
+        className="primary"
+        onClick={() => {
+          if (!locked.current) send(files)
+        }}
+      >
         <Send />
         {files.length > 1 ? 'Send all ' + files.length : 'Send'}
       </button>
@@ -337,6 +386,8 @@ function App() {
   const [preview, setPreview] = useState<Item>()
   const [drag, setDrag] = useState(false)
   const [recipient, setRecipient] = useState('')
+  const [motionFor, setMotionFor] = useState('')
+  const [phoneTarget, setPhoneTarget] = useState('')
   const [note, setNote] = useState('')
   const [zipping, setZipping] = useState(false)
   const photos = useRef<HTMLInputElement>(null),
@@ -346,12 +397,16 @@ function App() {
     received = s.files,
     transfers = s.entries.filter(active)
   const recipientPanel = panel === 'Send files' || panel === 'Clipboard'
-  const destination = recipientPanel ? peers.find((l) => l.id === recipient) : selected
+  const destination = recipientPanel
+    ? peers.find((l) => l.id === recipient)
+    : mobile && selection.length
+      ? peers.find((l) => l.id === phoneTarget)
+      : selected
   function compose(kind: string) {
     setRecipient(selected?.id || '')
     setPanel(kind)
   }
-  const isSender = !s.host && !!selected
+  const isSender = (mobile || !s.host) && !!selected
   const inCanvas = !!selected || received.length > 0
   const close = () => setPanel('')
   const pair = (ticket?: string, manual = false) => {
@@ -362,6 +417,8 @@ function App() {
     const next = new Session(render, notify)
     setSession(next)
     setSelection([])
+    setMotionFor('')
+    setPhoneTarget('')
     setPreview(undefined)
     setCode('')
     setNote('')
@@ -440,8 +497,8 @@ function App() {
         )
       if (picked.length) {
         selection.forEach(discardSource)
+        setPhoneTarget(selected?.id || '')
         setSelection(picked)
-        if (s.host) compose('Send files')
       }
     } finally {
       if (preparingTask.current === controller) {
@@ -466,7 +523,7 @@ function App() {
     close()
   }
   const devicePicker =
-    peers.length > 1 || (recipientPanel && !destination) ? (
+    peers.length > 1 || ((recipientPanel || (mobile && selection.length > 0)) && !destination) ? (
       <label className="picker">
         <Smartphone />
         <select
@@ -475,6 +532,8 @@ function App() {
           onChange={(e) => {
             s.target = e.target.value
             setRecipient(s.target)
+            if (!recipientPanel) setPhoneTarget(s.target)
+            setMotionFor('')
             render()
           }}
         >
@@ -500,9 +559,13 @@ function App() {
         if (code.length === 6) pair(code)
       }}
     >
-      <p>
-        Enter the six-digit pairing code shown on the other device, then approve the connection there.
-      </p>
+      {joining && mobile ? (
+        <div className="manual-divider">Or enter a pairing code</div>
+      ) : (
+        <p>
+          Enter the six-digit pairing code shown on the other device, then approve the connection there.
+        </p>
+      )}
       <input
         value={code}
         inputMode="numeric"
@@ -723,16 +786,24 @@ function App() {
       </header>
       <main className={inCanvas ? 'workspace' : ''}>
         {joining ? (
-          <div className="center">
-            <div className="hero-icon">
-              <Monitor />
+          <div className="center mobile-join">
+            <div className="pair-art" aria-hidden>
+              <div className="photo portrait" />
+              <div className="photo moonwalk" />
             </div>
             <h1>Pair a device</h1>
-            {joinForm}
-            <button className="link" onClick={() => pair()}>
-              <ScanLine />
-              Show my QR code
+            <p>Connect to a computer or another phone.</p>
+            {mobile && (
+              <button className="primary" onClick={() => setPanel('Scan QR code')}>
+                <ScanLine />
+                Scan QR code
+              </button>
+            )}
+            <button className="secondary generate" onClick={() => pair()}>
+              <QrCode />
+              Generate QR code
             </button>
+            {joinForm}
           </div>
         ) : s.error && !received.length ? (
           <div className="center">
@@ -762,7 +833,8 @@ function App() {
           <Pairing
             invite={s.invite}
             refresh={() => s.manage('rotate')}
-            join={() => setPanel('Enter a code')}
+            phone={mobile}
+            join={mobile ? () => pair(undefined, true) : () => setPanel('Enter a code')}
             notify={notify}
           />
         ) : (
@@ -780,7 +852,7 @@ function App() {
                 </button>
               </div>
             )}
-            {selected && s.host && (
+            {selected && s.host && !mobile && (
               <div className="toolbar">
                 {devicePicker}
                 <button className="primary" onClick={() => pick(files.current)}>
@@ -794,6 +866,7 @@ function App() {
                 </button>
               </div>
             )}
+            {selected && mobile && s.host && devicePicker}
             {problem && (
               <div className="read-error" role="alert">
                 <p>{problem}</p>
@@ -817,6 +890,9 @@ function App() {
               (selection.length ? (
                 <Throw
                   files={selection}
+                  motion={!!destination && motionFor === destination.id}
+                  setMotion={(on) => setMotionFor(on ? destination?.id || '' : '')}
+                  blocked={!destination || !!panel || !!approval}
                   send={send}
                   remove={(i) => {
                     discardSource(selection[i])
@@ -847,6 +923,12 @@ function App() {
                       Clipboard
                     </button>
                   </div>
+                  {s.host && (
+                    <button className="link" onClick={() => setPanel('Pair a device')}>
+                      <QrCode />
+                      Add device
+                    </button>
+                  )}
                 </div>
               ))}
             {!!transfers.length && (
@@ -855,7 +937,7 @@ function App() {
               </div>
             )}
             {gallery}
-            {s.host && !received.length && selected && (
+            {s.host && !mobile && !received.length && selected && (
               <div className="center empty">
                 <div className="hero-icon">
                   <Images />
@@ -905,6 +987,9 @@ function App() {
       {panel && (
         <Dialog key={panel} title={panel} wide={panel === 'Preview'} close={close}>
           {panel === 'Devices' && devices}
+          {mobile && panel === 'Scan QR code' && (
+            <Scanner connect={(ticket) => pair(ticket)} manual={close} />
+          )}
           {panel === 'Enter a code' && joinForm}
           {panel === 'Pair a device' && (
             <Pairing compact invite={s.invite} refresh={() => s.manage('rotate')} notify={notify} />
@@ -1010,8 +1095,10 @@ function App() {
               </p>
               <h3>Throw a photo</h3>
               <p>
-                Choose photos, then flick a preview up or tap Send. Drag files onto the connected
-                computer to send them back.
+                Swipe up on a preview to send it, or tap Send. On your phone, turn on Phone flick and
+                move your wrist quickly left or right while holding the phone securely. Each flick sends
+                the visible item to your chosen device. Select All selected to send the whole group with
+                one flick.
               </p>
               <h3>Save before leaving</h3>
               <p>

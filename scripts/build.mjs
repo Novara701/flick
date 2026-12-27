@@ -5,7 +5,8 @@ for (const [path, mime, file] of [
   ['/', 'text/html; charset=utf-8', 'src/index.html'],
   ['/app.css', 'text/css', 'src/app.css'],
   ['/mark.svg', 'image/svg+xml', 'src/mark.svg'],
-  ['/scenes.webp', 'image/webp', 'src/scenes.webp'],
+  ['/mona-lisa.jpg', 'image/jpeg', 'src/mona-lisa.jpg'],
+  ['/moonwalk.jpg', 'image/jpeg', 'src/moonwalk.jpg'],
   [
     '/inter.woff2',
     'font/woff2',

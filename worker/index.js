@@ -20,7 +20,7 @@ export default {
           'Cache-Control': 'no-cache',
           'X-Content-Type-Options': 'nosniff',
           'Referrer-Policy': 'no-referrer',
-          'Permissions-Policy': 'camera=(), microphone=()',
+          'Permissions-Policy': 'camera=(self), accelerometer=(self), gyroscope=(self), microphone=()',
           'Content-Security-Policy':
             "default-src 'self'; object-src 'none'; img-src 'self' blob: data:; media-src blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'self'",
         },

@@ -1,6 +1,6 @@
 # Flick
 
-Flick pairs browsers and sends original files or pasted text over ordered, encrypted WebRTC data channels. One browser hosts the canvas and up to eight guests can join. A phone can also host via **Show my QR code**. Use a camera to scan, or enter the six digits and approve the connection on the host.
+Flick pairs browsers and sends original files or pasted text over ordered, encrypted WebRTC data channels. One browser hosts the canvas and up to eight guests can join. Computers show a QR code. On phones, tap **Scan QR code** to join or **Generate QR code** to host. Either phone can send once paired. The rear camera reads the code locally and stops after pairing or leaving the scanner. You can also choose a QR screenshot or enter the six digits and approve the connection on the host.
 
 ## Run locally
 
@@ -16,6 +16,7 @@ Open the printed local URL. The development server listens on all interfaces. Fo
 ## Transfer and storage
 
 - On mobile, **Choose Photos & Videos** opens the system media picker. **Other files** opens general storage. If your gallery only has a remote copy, download it first and choose it from the Files app. Tap a thumbnail, then flick its preview up to send that item. **Send all** queues the entire selection. Drag files into a connected desktop canvas, choose a recipient, and confirm. The clipboard action sends only text you enter or paste.
+- For a physical gesture, choose a recipient and files, then enable **Phone flick**. Hold the phone securely, pause briefly and make a short wrist movement left or right, then stop. By default each flick sends the visible item. Choose **All selected** for a batch. Motion identifies the gesture and the chosen device is the destination in either direction. Sensor and camera access require a secure context such as HTTPS. Motion readings stay on the phone.
 - Mobile selection copies small files into independent local blobs while the picker is valid. It stages larger files in the browser’s origin-private storage when possible and otherwise streams the original. The transfer reads sequentially even when retrying. Copies are released after completion, removal or cancellation.
 - Signaling uses same-origin HTTPS requests with short polling. D1 stores temporary session metadata, SDP including ICE candidates, and rate-limit buckets. The local runner uses in-memory SQLite. Pairing secrets are in the QR fragment, removed from the address bar on load. Anyone with an active QR can join. Keep it private. Six-digit requests require approval. Pairing codes rotate after ten minutes. Sessions last two hours and stale presence expires after a minute. Stale rows are purged on subsequent pairing activity.
 - Files use 16 KiB messages, SCTP buffer throttling, a 2 MiB receiver credit window and incremental SHA-256. After a temporary interruption the guest renegotiates, and the receiver reports its offset. Keep both tabs open and awake. Reloading loses session state. No file or note payload is routed through the signaling API.
@@ -46,10 +47,11 @@ The Worker generates expiring TURN credentials. No relay account or secret is bu
 
 ## Verification
 
-Run `npm test`, `npm run build` and `npm run validate`. Start the local server on port 3000 for browser tests. The desktop UI and browser test fixtures use the bundled travel photograph. The pairing artwork is decorative and is never added to the canvas by the app.
+Run `npm test`, `npm run build` and `npm run validate`. Start the local server with `PUBLIC_ORIGIN=http://localhost:3000 npm run dev` for browser tests. The pairing screens use the supplied Mona Lisa and lunar photographs. The pairing artwork is decorative and is never added to the canvas by the app.
 
 | Command | Coverage |
 | --- | --- |
+| `node tests/phone.mjs` | Two mobile Chrome contexts, virtual camera pairing, permission denial, motion in both directions, individual and batch sends and reverse transfers |
 | `node tests/browser.mjs` | Installed Chrome, actual QR decoding, touch input, download integrity, ZIP, text, reverse large file, disconnect and re-pair |
 | `node tests/media.mjs` | HEIC previews and integrity, non-seekable files, type detection and mixed failed selections |
 | `node tests/reliability.mjs` | Three Chrome contexts, targeted drop, remote cancel, forced channel closure and byte-verified 64 MiB resume |
