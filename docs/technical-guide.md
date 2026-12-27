@@ -21,13 +21,13 @@ This setup is intended for modest traffic. Each poll reads a snapshot, and activ
 
 ## Cloudflare Worker
 
-The build bundles the client, font and photos in a Cloudflare Worker module. Bind a D1 database as `DB` and apply `drizzle/0000_pairing.sql` before serving. Sites provisions that binding using the hosting manifest. On an owner-private deployment, sign in as the owner on both devices before scanning. There is no public file link.
+The build bundles the client, font and photos in a Cloudflare Worker module. Bind a D1 database as `DB` and apply `drizzle/0000_pairing.sql` before serving.
 
-### Enable permanent TURN service
+## Enable permanent TURN service
 
-Direct connections use Google STUN. For managed TURN, sign in to [Cloudflare Realtime](https://dash.cloudflare.com/?to=/:account/realtime/turn), create a TURN key for Flick and store its ID and secret in the two server-side Site secrets below. Redeploy the Site after setting secrets, then reload both clients. [Cloudflare’s setup guide](https://developers.cloudflare.com/realtime/turn/generate-credentials/) explains credential generation. The provider can charge for traffic above its [included allowance](https://developers.cloudflare.com/realtime/sfu/platform/pricing/).
+Direct connections use Google STUN. For managed TURN, sign in to [Cloudflare Realtime](https://dash.cloudflare.com/?to=/:account/realtime/turn), create a TURN key for Flick and save its ID and secret as server-side environment variables. Redeploy Flick and reload both devices. [Cloudflare’s setup guide](https://developers.cloudflare.com/realtime/turn/generate-credentials/) explains credential generation. The provider can charge for traffic above its [included allowance](https://developers.cloudflare.com/realtime/sfu/platform/pricing/).
 
-The Worker exchanges the key for short-lived credentials over HTTPS. Browsers receive only temporary credentials. The Vercel deployment is public, so protect relay issuance before enabling it. Alternatively, set the shared-secret pair for a reachable coturn server with `use-auth-secret`. The local Node runner reads the same variables. Never put secrets in the frontend, repository, chat or QR code. In **Session settings**, check that TURN is configured. A connected device shows **Direct** or **TURN relay** when its browser exposes the selected ICE route. A configured fallback may stay unused when a direct route works.
+The signaling service exchanges the key for short-lived credentials over HTTPS. Browsers receive only temporary credentials. The Vercel deployment is public, so protect relay issuance before enabling it. Alternatively, set the shared-secret pair for a reachable coturn server with `use-auth-secret`. The local Node runner reads the same variables. Never put secrets in the frontend, repository, chat or QR code. In **Session settings**, check that TURN is configured. A connected device shows **Direct** or **TURN relay** when its browser exposes the selected ICE route. A configured fallback may stay unused when a direct route works.
 
 | Binding | Value |
 | --- | --- |
@@ -38,11 +38,11 @@ The Worker exchanges the key for short-lived credentials over HTTPS. Browsers re
 | `PORT` | Optional development port, default 3000 |
 | `PUBLIC_ORIGIN` | Optional full origin for QR links in the development runner |
 
-The Worker generates expiring TURN credentials. No relay account or secret is bundled. Without these settings, networks requiring a relay will fail to connect. For a public deployment, restrict relay issuance to authorized users, enforce bandwidth quotas and block relay access to internal networks.
+The signaling service generates expiring TURN credentials. No relay account or secret is bundled. Without these settings, networks requiring a relay will fail to connect. For a public deployment, restrict relay issuance to authorized users, enforce bandwidth quotas and block relay access to internal networks.
 
 ## Verification
 
-Run `npm test`, `npm run build` and `npm run validate`. Start the local server with `PUBLIC_ORIGIN=http://localhost:3000 npm run dev` for browser tests. The pairing screens use the supplied Mona Lisa and lunar photographs. The pairing artwork is decorative and is never added to the canvas by the app.
+Run `npm test`, `npm run build` and `npm run validate`. Start the local server with `PUBLIC_ORIGIN=http://localhost:3000 npm run dev` for browser tests.
 
 | Command | Coverage |
 | --- | --- |

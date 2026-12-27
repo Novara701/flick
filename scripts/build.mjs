@@ -43,8 +43,6 @@ if (process.argv.includes('--static')) {
     await writeFile('dist/static' + name, data, format === 'text' ? 'utf8' : 'base64')
   }
 } else {
-  await mkdir('dist/.openai', { recursive: true })
-  await cp('.openai/hosting.json', 'dist/.openai/hosting.json')
   await cp('drizzle', 'dist/drizzle', { recursive: true })
   await build({
     entryPoints: ['worker/index.js'],

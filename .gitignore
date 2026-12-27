@@ -1,5 +1,4 @@
 dist/
-site.tar.gz
 node_modules/
 .env*
 playwright-report/
