@@ -103,7 +103,3 @@ docs/      Technical notes and screenshot
 - Video previews depend on your browser's codecs.
 
 See the [technical notes](docs/technical-guide.md) for details and troubleshooting.
-
-## Credits
-
-HEIC previews use [heic-to](https://github.com/hoppergee/heic-to) (LGPL).
